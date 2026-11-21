@@ -5,6 +5,7 @@ const GCG_URL = 'https://woogles.io/api/analysis_service.AnalysisService/GetAnal
 const RECENT_GAMES_URL = 'https://woogles.io/api/game_service.GameMetadataService/GetRecentGames';
 const EDITOR_GAMES_URL = 'https://woogles.io/api/omgwords_service.GameEventService/GetGamesForEditor';
 const AUTOCOMPLETE_URL = 'https://woogles.io/api/user_service.AutocompleteService/GetCompletion';
+const COLLECTIONS_FOR_GAME_URL = 'https://woogles.io/api/collections_service.CollectionsService/GetCollectionsForGame';
 
 const COORD_RE = /^(?:\d{1,2}[A-Za-z]|[A-Za-z]\d{1,2})$/;
 const MISTAKE_SIZES = new Set(['MEDIUM', 'LARGE']);
@@ -31,6 +32,9 @@ export interface MistakePuzzle {
     playerName: string;
     gameId: string;
     gameDate: string;
+    gameLink: string;
+    opponentName?: string;
+    collection?: string;
   };
 }
 
@@ -84,7 +88,9 @@ export class WooglesService {
       const analyses = await Promise.all(batch.map((ref) => this.fetchAnalysis(ref)));
       for (const entry of analyses) {
         if (!entry) continue;
-        puzzles.push(...this.extractPuzzlesFromGame(entry.analysis, entry.gameId, entry.createdAt, minGap));
+        puzzles.push(
+          ...this.extractPuzzlesFromGame(entry.analysis, entry.gameId, entry.createdAt, minGap, entry.collectionTitle),
+        );
       }
     }
 
@@ -139,12 +145,27 @@ export class WooglesService {
     }
   }
 
-  private async fetchAnalysis(ref: GameRef): Promise<{ gameId: string; createdAt: string; analysis: any } | null> {
+  private async fetchAnalysis(
+    ref: GameRef,
+  ): Promise<{ gameId: string; createdAt: string; analysis: any; collectionTitle?: string } | null> {
     try {
-      const { data } = await axios.post(GCG_URL, { gameId: ref.gameId });
-      return { gameId: ref.gameId, createdAt: ref.createdAt, analysis: data };
+      const [{ data }, collectionTitle] = await Promise.all([
+        axios.post(GCG_URL, { gameId: ref.gameId }),
+        this.fetchCollectionTitle(ref.gameId),
+      ]);
+      return { gameId: ref.gameId, createdAt: ref.createdAt, analysis: data, collectionTitle };
     } catch {
       return null;
+    }
+  }
+
+  private async fetchCollectionTitle(gameId: string): Promise<string | undefined> {
+    try {
+      const { data } = await axios.post(COLLECTIONS_FOR_GAME_URL, { gameId });
+      const collections: any[] = data?.collections ?? [];
+      return collections[0]?.title || undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -169,12 +190,27 @@ export class WooglesService {
     return { index, coordinates, points, word, freeLetters: '', evaluate: points };
   }
 
-  private extractPuzzlesFromGame(analysis: any, gameId: string, gameDate: string, minGap: number): MistakePuzzle[] {
+  private extractPuzzlesFromGame(
+    analysis: any,
+    gameId: string,
+    gameDate: string,
+    minGap: number,
+    collectionTitle?: string,
+  ): MistakePuzzle[] {
     const puzzles: MistakePuzzle[] = [];
     const history: WordEntry[] = [];
     let nextIndex = 1;
 
     const turns: any[] = analysis?.result?.turns ?? [];
+    const gameUrl = `https://woogles.io/game/${gameId}`;
+
+    const playerNamesByIndex = new Map<number, string>();
+    for (const turn of turns) {
+      if (!playerNamesByIndex.has(turn.player_index)) {
+        playerNamesByIndex.set(turn.player_index, turn.player_name);
+      }
+    }
+
     for (const turn of turns) {
       if (this.qualifiesAsMistake(turn, minGap)) {
         const bestPlay = (turn.top_sim_plays ?? [])[0];
@@ -182,11 +218,19 @@ export class WooglesService {
           const [solCoord, solWord] = this.parseMove(bestPlay.move_description);
           const solution = this.buildWordEntry(nextIndex, solCoord, solWord, bestPlay.score ?? 0);
           if (solution.points > 0) {
+            const opponentIndex = turn.player_index === 0 ? 1 : 0;
             puzzles.push({
               letters: turn.rack ?? '',
               words: history.map((w) => ({ ...w })),
               solution,
-              metadata: { playerName: turn.player_name, gameId, gameDate },
+              metadata: {
+                playerName: turn.player_name,
+                gameId,
+                gameDate,
+                gameLink: `${gameUrl}?turn=${turn.turn_number}`,
+                opponentName: playerNamesByIndex.get(opponentIndex),
+                collection: collectionTitle,
+              },
             });
           }
         }

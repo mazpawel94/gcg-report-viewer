@@ -25,6 +25,7 @@ export class DiagramService {
     diagram.lexicon = newDiagram.lexicon || 'osps52';
 
     diagram.level = newDiagram.level ?? 0;
+    diagram.metadata = newDiagram.metadata ?? null;
 
     if (newDiagram.authorId) {
       const author = await User.findOneBy({ id: newDiagram.authorId });

@@ -54,6 +54,9 @@ export class Diagram extends BaseEntity {
   @CreateDateColumn({ nullable: true })
   createdAt: Date;
 
+  @Column({ type: 'jsonb', nullable: true })
+  metadata: Record<string, string> | null;
+
   @OneToMany(() => UserDiagram, (userDiagram) => userDiagram.diagram)
   userDiagrams: UserDiagram[];
 

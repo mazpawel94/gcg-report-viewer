@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsUUID, Min } from 'class-validator';
 
 export class CreateDiagramDto {
   words: string;
@@ -19,4 +19,8 @@ export class CreateDiagramDto {
   @IsOptional()
   @IsUUID()
   authorId?: string | null;
+
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, string>;
 }
