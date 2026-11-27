@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
-import { MoreThan } from 'typeorm';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { MoreThan, QueryFailedError } from 'typeorm';
 import { UserDiagram } from './user-diagram.entity';
 import { CreateUserDiagramDto } from './dto/create-user-diagram.dto';
 import { UpdateIsLikedDto } from './dto/update-is-liked.dto';
@@ -21,7 +21,21 @@ export class UserDiagramService {
     userDiagram.attempts = newUserDiagram.attempts;
     userDiagram.usedHints = newUserDiagram.usedHints;
     userDiagram.correctlySolved = newUserDiagram.correctlySolved;
-    return await userDiagram.save();
+
+    try {
+      return await userDiagram.save();
+    } catch (error) {
+      if (error instanceof QueryFailedError) {
+        const code = (error as unknown as { code?: string }).code;
+        if (code === '23505') {
+          throw new ConflictException(error.message);
+        }
+        if (code === '22P02') {
+          throw new BadRequestException(error.message);
+        }
+      }
+      throw error;
+    }
   }
 
   async updateIsLiked(dto: UpdateIsLikedDto): Promise<UserDiagram> {
