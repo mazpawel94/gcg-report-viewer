@@ -120,18 +120,22 @@ export class WooglesService {
     lexicon?: string,
     opponent?: string,
   ): Promise<GameRef[]> {
-    const { data } = await axios.post(RECENT_GAMES_URL, { username, numGames });
-    const games: any[] = data?.game_info ?? [];
+    try {
+      const data = await this.postWithRetry(RECENT_GAMES_URL, { username, numGames });
+      const games: any[] = data?.game_info ?? [];
 
-    return games
-      .filter((game) => !lexicon || game.game_request?.lexicon === lexicon)
-      .filter((game) => !opponent || (game.players ?? []).some((p: any) => p.nickname === opponent))
-      .map((game) => ({ gameId: game.game_id, createdAt: game.created_at }));
+      return games
+        .filter((game) => !lexicon || game.game_request?.lexicon === lexicon)
+        .filter((game) => !opponent || (game.players ?? []).some((p: any) => p.nickname === opponent))
+        .map((game) => ({ gameId: game.game_id, createdAt: game.created_at }));
+    } catch {
+      return [];
+    }
   }
 
   private async resolveUserId(username: string): Promise<string | null> {
     try {
-      const { data } = await axios.post(AUTOCOMPLETE_URL, { prefix: username });
+      const data = await this.postWithRetry(AUTOCOMPLETE_URL, { prefix: username });
       const users: any[] = data?.users ?? [];
       const match = users.find((u) => u.username?.toLowerCase() === username.toLowerCase());
       return match?.uuid ?? null;
@@ -150,7 +154,7 @@ export class WooglesService {
     if (!userId) return [];
 
     try {
-      const { data } = await axios.post(EDITOR_GAMES_URL, { userId, limit: Math.min(limit, EDITOR_GAMES_MAX_LIMIT) });
+      const data = await this.postWithRetry(EDITOR_GAMES_URL, { userId, limit: Math.min(limit, EDITOR_GAMES_MAX_LIMIT) });
       const games: any[] = data?.games ?? [];
 
       return games
