@@ -12,6 +12,7 @@ const MISTAKE_SIZES = new Set(['MEDIUM', 'LARGE']);
 const DEFAULT_LEXICON = 'OSPS52';
 const DEFAULT_NUM_GAMES = 60;
 const DEFAULT_MIN_GAP = 10;
+const DEFAULT_MAX_AGE_DAYS = 10;
 const FETCH_CONCURRENCY = 1;
 const EDITOR_GAMES_MAX_LIMIT = 50;
 const MAX_RETRIES_ON_RATE_LIMIT = 3;
@@ -50,6 +51,7 @@ interface GetMistakesOptions {
   lexicon?: string;
   opponent?: string;
   minGap?: number;
+  maxAgeDays?: number;
 }
 
 @Injectable()
@@ -69,6 +71,7 @@ export class WooglesService {
     const lexicon = options.lexicon ?? DEFAULT_LEXICON;
     const opponent = options.opponent;
     const minGap = options.minGap ?? DEFAULT_MIN_GAP;
+    const maxAgeDays = options.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS;
 
     const [recentGameRefs, editorGameRefs] = await Promise.all([
       this.fetchRecentGameIds(username, numGames, lexicon, opponent),
@@ -76,12 +79,18 @@ export class WooglesService {
     ]);
 
     const seen = new Set<string>();
-    const gameRefs: GameRef[] = [];
+    let gameRefs: GameRef[] = [];
     for (const ref of [...recentGameRefs, ...editorGameRefs]) {
       if (seen.has(ref.gameId)) continue;
       seen.add(ref.gameId);
       gameRefs.push(ref);
     }
+
+    if (maxAgeDays > 0) {
+      const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+      gameRefs = gameRefs.filter((ref) => new Date(ref.createdAt).getTime() >= cutoff);
+    }
+
     gameRefs.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     const puzzles: MistakePuzzle[] = [];
