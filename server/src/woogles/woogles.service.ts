@@ -15,8 +15,6 @@ const DEFAULT_MIN_GAP = 10;
 const DEFAULT_MAX_AGE_DAYS = 10;
 const FETCH_CONCURRENCY = 1;
 const EDITOR_GAMES_MAX_LIMIT = 50;
-const MAX_RETRIES_ON_RATE_LIMIT = 3;
-const RETRY_BASE_DELAY_MS = 500;
 
 interface WordEntry {
   index: number;
@@ -130,7 +128,7 @@ export class WooglesService {
     opponent?: string,
   ): Promise<GameRef[]> {
     try {
-      const data = await this.postWithRetry(RECENT_GAMES_URL, { username, numGames });
+      const { data } = await axios.post(RECENT_GAMES_URL, { username, numGames });
       const games: any[] = data?.game_info ?? [];
 
       return games
@@ -144,7 +142,7 @@ export class WooglesService {
 
   private async resolveUserId(username: string): Promise<string | null> {
     try {
-      const data = await this.postWithRetry(AUTOCOMPLETE_URL, { prefix: username });
+      const { data } = await axios.post(AUTOCOMPLETE_URL, { prefix: username });
       const users: any[] = data?.users ?? [];
       const match = users.find((u) => u.username?.toLowerCase() === username.toLowerCase());
       return match?.uuid ?? null;
@@ -163,7 +161,7 @@ export class WooglesService {
     if (!userId) return [];
 
     try {
-      const data = await this.postWithRetry(EDITOR_GAMES_URL, { userId, limit: Math.min(limit, EDITOR_GAMES_MAX_LIMIT) });
+      const { data } = await axios.post(EDITOR_GAMES_URL, { userId, limit: Math.min(limit, EDITOR_GAMES_MAX_LIMIT) });
       const games: any[] = data?.games ?? [];
 
       return games
@@ -177,7 +175,7 @@ export class WooglesService {
 
   private async fetchAnalysis(ref: GameRef): Promise<{ gameId: string; createdAt: string; analysis: any } | null> {
     try {
-      const data = await this.postWithRetry(GCG_URL, { gameId: ref.gameId });
+      const { data } = await axios.post(GCG_URL, { gameId: ref.gameId });
       return { gameId: ref.gameId, createdAt: ref.createdAt, analysis: data };
     } catch {
       return null;
@@ -186,27 +184,11 @@ export class WooglesService {
 
   private async fetchCollectionTitle(gameId: string): Promise<string | undefined> {
     try {
-      const data = await this.postWithRetry(COLLECTIONS_FOR_GAME_URL, { gameId });
+      const { data } = await axios.post(COLLECTIONS_FOR_GAME_URL, { gameId });
       const collections: any[] = data?.collections ?? [];
       return collections[0]?.title || undefined;
     } catch {
       return undefined;
-    }
-  }
-
-  private async postWithRetry(url: string, body: unknown): Promise<any> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const { data } = await axios.post(url, body);
-        return data;
-      } catch (err) {
-        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-        if (status === 429 && attempt < MAX_RETRIES_ON_RATE_LIMIT) {
-          await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_DELAY_MS * 2 ** attempt));
-          continue;
-        }
-        throw err;
-      }
     }
   }
 
