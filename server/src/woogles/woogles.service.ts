@@ -12,8 +12,10 @@ const MISTAKE_SIZES = new Set(['MEDIUM', 'LARGE']);
 const DEFAULT_LEXICON = 'OSPS52';
 const DEFAULT_NUM_GAMES = 60;
 const DEFAULT_MIN_GAP = 10;
-const FETCH_CONCURRENCY = 5;
+const FETCH_CONCURRENCY = 1;
 const EDITOR_GAMES_MAX_LIMIT = 50;
+const MAX_RETRIES_ON_RATE_LIMIT = 3;
+const RETRY_BASE_DELAY_MS = 500;
 
 interface WordEntry {
   index: number;
@@ -86,11 +88,26 @@ export class WooglesService {
     for (let i = 0; i < gameRefs.length; i += FETCH_CONCURRENCY) {
       const batch = gameRefs.slice(i, i + FETCH_CONCURRENCY);
       const analyses = await Promise.all(batch.map((ref) => this.fetchAnalysis(ref)));
-      for (const entry of analyses) {
-        if (!entry) continue;
-        puzzles.push(
-          ...this.extractPuzzlesFromGame(entry.analysis, entry.gameId, entry.createdAt, minGap, entry.collectionTitle),
-        );
+
+      const gamePuzzlesList = analyses
+        .filter((entry) => !!entry)
+        .map((entry) => ({
+          gameId: entry.gameId,
+          gamePuzzles: this.extractPuzzlesFromGame(entry.analysis, entry.gameId, entry.createdAt, minGap),
+        }))
+        .filter((g) => g.gamePuzzles.length > 0);
+
+      await Promise.all(
+        gamePuzzlesList.map(async (g) => {
+          const collectionTitle = await this.fetchCollectionTitle(g.gameId);
+          g.gamePuzzles.forEach((p) => {
+            p.metadata.collection = collectionTitle;
+          });
+        }),
+      );
+
+      for (const g of gamePuzzlesList) {
+        puzzles.push(...g.gamePuzzles);
       }
     }
 
@@ -145,15 +162,10 @@ export class WooglesService {
     }
   }
 
-  private async fetchAnalysis(
-    ref: GameRef,
-  ): Promise<{ gameId: string; createdAt: string; analysis: any; collectionTitle?: string } | null> {
+  private async fetchAnalysis(ref: GameRef): Promise<{ gameId: string; createdAt: string; analysis: any } | null> {
     try {
-      const [{ data }, collectionTitle] = await Promise.all([
-        axios.post(GCG_URL, { gameId: ref.gameId }),
-        this.fetchCollectionTitle(ref.gameId),
-      ]);
-      return { gameId: ref.gameId, createdAt: ref.createdAt, analysis: data, collectionTitle };
+      const data = await this.postWithRetry(GCG_URL, { gameId: ref.gameId });
+      return { gameId: ref.gameId, createdAt: ref.createdAt, analysis: data };
     } catch {
       return null;
     }
@@ -161,11 +173,27 @@ export class WooglesService {
 
   private async fetchCollectionTitle(gameId: string): Promise<string | undefined> {
     try {
-      const { data } = await axios.post(COLLECTIONS_FOR_GAME_URL, { gameId });
+      const data = await this.postWithRetry(COLLECTIONS_FOR_GAME_URL, { gameId });
       const collections: any[] = data?.collections ?? [];
       return collections[0]?.title || undefined;
     } catch {
       return undefined;
+    }
+  }
+
+  private async postWithRetry(url: string, body: unknown): Promise<any> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const { data } = await axios.post(url, body);
+        return data;
+      } catch (err) {
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        if (status === 429 && attempt < MAX_RETRIES_ON_RATE_LIMIT) {
+          await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_DELAY_MS * 2 ** attempt));
+          continue;
+        }
+        throw err;
+      }
     }
   }
 
@@ -190,13 +218,7 @@ export class WooglesService {
     return { index, coordinates, points, word, freeLetters: '', evaluate: points };
   }
 
-  private extractPuzzlesFromGame(
-    analysis: any,
-    gameId: string,
-    gameDate: string,
-    minGap: number,
-    collectionTitle?: string,
-  ): MistakePuzzle[] {
+  private extractPuzzlesFromGame(analysis: any, gameId: string, gameDate: string, minGap: number): MistakePuzzle[] {
     const puzzles: MistakePuzzle[] = [];
     const history: WordEntry[] = [];
     let nextIndex = 1;
@@ -229,7 +251,6 @@ export class WooglesService {
                 gameDate,
                 gameLink: `${gameUrl}?turn=${turn.turn_number}`,
                 opponentName: playerNamesByIndex.get(opponentIndex),
-                collection: collectionTitle,
               },
             });
           }
